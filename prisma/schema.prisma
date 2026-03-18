@@ -1,0 +1,131 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum JobStatus {
+  received
+  queued
+  in_progress
+  running
+  partially_completed
+  completed
+  failed
+  cancelled
+}
+
+enum TaskStatus {
+  pending
+  queued
+  in_progress
+  dispatching
+  provider_task_created
+  polling
+  succeeded
+  failed_retryable
+  failed_terminal
+  timed_out
+  completed
+  failed
+  cancelled
+}
+
+enum TaskEventType {
+  job_created
+  task_created
+  task_queued
+  task_enqueue_failed
+  task_status_updated
+  provider_task_recorded
+  balance_checked
+  dispatch_blocked
+  dispatch_failed
+  task_retry_scheduled
+  task_recovered
+}
+
+enum ProviderTaskStatus {
+  created
+  polling
+  completed
+  failed
+  timed_out
+  orphaned
+}
+
+model BatchJob {
+  id                 String      @id @default(uuid()) @db.Uuid
+  provider           String
+  status             JobStatus   @default(received)
+  requestedTaskCount Int
+  queuedTaskCount    Int         @default(0)
+  completedTaskCount Int         @default(0)
+  failedTaskCount    Int         @default(0)
+  createdAt          DateTime    @default(now())
+  updatedAt          DateTime    @updatedAt
+  tasks              DomainTask[]
+  events             TaskEvent[]
+
+  @@map("batch_jobs")
+}
+
+model DomainTask {
+  id            String         @id @default(uuid()) @db.Uuid
+  batchJobId    String         @db.Uuid
+  provider      String
+  status        TaskStatus     @default(pending)
+  targetUrl     String
+  ipWhitelist   Json?
+  attemptCount  Int            @default(0)
+  nextRetryAt   DateTime?
+  lastError     String?
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  batchJob      BatchJob       @relation(fields: [batchJobId], references: [id], onDelete: Cascade)
+  events        TaskEvent[]
+  providerTasks ProviderTask[]
+
+  @@index([batchJobId, status], map: "idx_domain_tasks_batch_job_id_status")
+  @@map("domain_tasks")
+}
+
+model ProviderTask {
+  id                 String             @id @default(uuid()) @db.Uuid
+  domainTaskId       String             @db.Uuid
+  provider           String
+  status             ProviderTaskStatus @default(created)
+  providerTaskId     String?
+  attemptNumber      Int                @default(1)
+  pollCount          Int                @default(0)
+  providerRequest    Json?
+  rawCreateResponse  Json?
+  lastRawResult      Json?
+  normalizedResult   Json?
+  lastError          String?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+  domainTask         DomainTask         @relation(fields: [domainTaskId], references: [id], onDelete: Cascade)
+
+  @@index([domainTaskId, status], map: "idx_provider_tasks_domain_task_id_status")
+  @@unique([provider, providerTaskId], map: "uq_provider_tasks_provider_provider_task_id")
+  @@map("provider_tasks")
+}
+
+model TaskEvent {
+  id           String        @id @default(uuid()) @db.Uuid
+  batchJobId   String?       @db.Uuid
+  domainTaskId String?       @db.Uuid
+  eventType    TaskEventType
+  payload      Json?
+  createdAt    DateTime      @default(now())
+  batchJob     BatchJob?     @relation(fields: [batchJobId], references: [id], onDelete: Cascade)
+  domainTask   DomainTask?   @relation(fields: [domainTaskId], references: [id], onDelete: Cascade)
+
+  @@index([batchJobId, createdAt], map: "idx_task_events_batch_job_id_created_at")
+  @@index([domainTaskId, createdAt], map: "idx_task_events_domain_task_id_created_at")
+  @@map("task_events")
+}
